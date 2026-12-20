@@ -659,6 +659,19 @@
     const urlParams = new URLSearchParams(window.location.search);
     const API_BASE = (urlParams.get("api") || DEFAULT_API_BASE).replace(/\/+$/, "");
 
+    function updateConnectionBadge() {
+      if (!connStatusText || !connBadge || !liveDot) return;
+      if (state.isEspConnected) {
+        connStatusText.innerText = "Online";
+        connBadge.className = "text-xs px-3.5 py-1.5 rounded-full font-bold flex items-center gap-2 bg-emerald-950 text-emerald-400 border border-emerald-800 transition shadow";
+        liveDot.className = "inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse";
+      } else {
+        connStatusText.innerText = "Offline";
+        connBadge.className = "text-xs px-3.5 py-1.5 rounded-full font-bold flex items-center gap-2 bg-red-950 text-red-400 border border-red-800 transition shadow";
+        liveDot.className = "inline-block w-2.5 h-2.5 rounded-full bg-red-500";
+      }
+    }
+
     let pollTimer = null;
 
     function initWebSocket() {
@@ -740,7 +753,7 @@
 
     // Watchdog: flips badge Offline if no live packet arrives within 6s
     setInterval(() => {
-      if (state.isEspConnected && Date.now() - state.lastPacketTime > 8000) {
+      if (state.isEspConnected && Date.now() - state.lastPacketTime > 12000) {
         state.isEspConnected = false;
         updateConnectionBadge();
         render();
@@ -1282,20 +1295,7 @@
       renderAppliances();
     }
 
-    // Heartbeat Watchdog
-    setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        if (Date.now() - state.lastPacketTime > 4000) {
-          state.isEspConnected = false;
-          updateConnectionBadge();
-          render();
-        }
-      } else if (state.isEspConnected) {
-        state.isEspConnected = false;
-        updateConnectionBadge();
-        render();
-      }
-    }, 2500);
+    // Watchdog handled above by HTTPS polling interval
 
     // Boot
     initWebSocket();
