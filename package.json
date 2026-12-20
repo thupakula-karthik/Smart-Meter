@@ -1,0 +1,9 @@
+{
+  "name": "smartmeterkucet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart Energy Meter Dashboard + Netlify Functions/Blobs Backend",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}

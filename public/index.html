@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Energy Monitor, Edge Analytics & Appliance Hub</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    @keyframes pulse-red {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .animate-trip {
+      animation: pulse-red 1.2s infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans p-4 md:p-8">
+  <div class="max-w-5xl mx-auto space-y-6">
+
+    <!-- Header & Single Clean Online / Offline Status -->
+    <header class="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+          ESP32 & PZEM-004T Home Energy Hub
+        </h1>
+        <p class="text-xs text-slate-400 mt-1">Single Master Relay Circuit &bull; Backend Flash Logging &bull; Edge Analytics &bull; Cost Estimator</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <!-- Single Clear System Status: Online / Offline -->
+        <div id="connBadge" class="text-xs px-3.5 py-1.5 rounded-full font-bold flex items-center gap-2 bg-red-950 text-red-400 border border-red-800 transition shadow">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-red-500" id="liveDot"></span>
+          <span id="connStatusText">Offline</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Separate Block Navigation Tabs -->
+    <nav class="flex flex-wrap items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl p-2 shadow-md" aria-label="Main Sections">
+      <button id="navBtnDashboard" class="flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-sky-600 text-white shadow transition flex items-center justify-center gap-2">
+        <span>📊</span> Dashboard
+      </button>
+      <button id="navBtnMasterRelay" class="flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 transition flex items-center justify-center gap-2">
+        <span>⚡</span> Master Relay
+      </button>
+      <button id="navBtnAnalytics" class="flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 transition flex items-center justify-center gap-2">
+        <span>📈</span> Edge Analytics & Storage
+      </button>
+      <button id="navBtnSafety" class="flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 transition flex items-center justify-center gap-2">
+        <span>🛡️</span> Edge Safety & Thresholds
+      </button>
+      <button id="navBtnAppliances" class="flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 transition flex items-center justify-center gap-2">
+        <span>🔌</span> Connected Appliances
+        <span id="applianceCountBadge" class="text-[11px] bg-slate-950 text-sky-400 border border-slate-700 px-2 py-0.5 rounded-full">5</span>
+      </button>
+    </nav>
+
+    <!-- Overcurrent Alert Banner (Always visible if tripped, across both blocks) -->
+    <div id="tripAlertBanner" class="hidden bg-red-950 border-2 border-red-600 text-red-100 rounded-xl p-5 shadow-xl animate-trip">
+      <div class="flex flex-col sm:flex-row justify-between items-center gap-4">
+        <div class="flex items-center gap-3">
+          <div class="p-3 bg-red-600 text-white rounded-full font-black text-xl">!</div>
+          <div>
+            <h3 class="font-bold text-lg text-red-200">ABNORMAL HIGH CURRENT DETECTED (OVERLOAD TRIP)</h3>
+            <p class="text-sm text-red-300">Single master safety relay has opened to cut off all power to prevent fire or equipment damage.</p>
+          </div>
+        </div>
+        <button id="bannerResetBtn" class="bg-red-600 hover:bg-red-500 text-white font-semibold px-5 py-2.5 rounded-lg shadow-md transition shrink-0">
+          Reset Safety Relay
+        </button>
+      </div>
+    </div>
+
+    <!-- Low Current Alert Banner (Always visible if triggered, across both blocks) -->
+    <div id="lowCurrentBanner" class="hidden bg-amber-950 border-2 border-amber-500 text-amber-100 rounded-xl p-5 shadow-xl">
+      <div class="flex flex-col sm:flex-row justify-between items-center gap-4">
+        <div class="flex items-center gap-3">
+          <div class="p-3 bg-amber-600 text-white rounded-full font-black text-xl">↓</div>
+          <div>
+            <h3 class="font-bold text-lg text-amber-200">EDGE ANALYTICS ALERT: ABNORMAL LOW CURRENT</h3>
+            <p class="text-sm text-amber-300" id="lowCurrentMsg">Measured current is abnormally below the expected load profile. Check for open circuit, faulty appliance, or sensor disconnect.</p>
+          </div>
+        </div>
+        <button id="btnClearLowAlert" class="bg-amber-600 hover:bg-amber-500 text-white font-semibold px-4 py-2 rounded-lg shadow-md transition shrink-0 text-xs">
+          Acknowledge & Restore
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BLOCK 1: DASHBOARD (Live Telemetry Overview)                          -->
+    <!-- ===================================================================== -->
+    <div id="blockDashboard" class="space-y-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg">
+        <div class="border-b border-slate-800 pb-3 mb-4">
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <span>📊</span> Live PZEM-004T Telemetry
+          </h2>
+          <p class="text-xs text-slate-400">Real-time mains voltage, current, active power, energy, frequency, and power factor</p>
+        </div>
+      <!-- Live Telemetry KPI Grid -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Voltage</span>
+          <div class="text-2xl font-bold text-sky-400 mt-1" id="valVoltage">-- V</div>
+          <span class="text-[10px] text-slate-500">Mains RMS</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Current</span>
+          <div class="text-2xl font-bold text-amber-400 mt-1" id="valCurrent">-- A</div>
+          <span class="text-[10px] text-slate-500">CT 100A Sensor</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Active Power</span>
+          <div class="text-2xl font-bold text-emerald-400 mt-1" id="valPower">-- W</div>
+          <span class="text-[10px] text-slate-500">Live Load</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Total Energy</span>
+          <div class="text-2xl font-bold text-purple-400 mt-1" id="valEnergy">14.82 kWh</div>
+          <span class="text-[10px] text-slate-500">Accumulated</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Frequency</span>
+          <div class="text-2xl font-bold text-cyan-400 mt-1" id="valFreq">-- Hz</div>
+          <span class="text-[10px] text-slate-500">Grid Frequency</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow">
+          <span class="text-xs font-semibold uppercase text-slate-400">Power Factor</span>
+          <div class="text-2xl font-bold text-indigo-400 mt-1" id="valPF">--</div>
+          <span class="text-[10px] text-slate-500">Load Quality</span>
+        </div>
+      </section>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BLOCK 2: SINGLE MASTER RELAY STATUS                                   -->
+    <!-- ===================================================================== -->
+    <div id="blockMasterRelay" class="hidden space-y-6">
+      <!-- Single Master Relay Controller Card -->
+      <section class="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 border border-slate-800 rounded-xl p-4 shadow-lg flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div class="flex items-center gap-3">
+          <div id="relayIndicatorIcon" class="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 font-bold text-lg shadow-inner">
+            ⚡
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-sm font-bold text-white uppercase tracking-wider">Single Master Relay Status:</h2>
+              <span id="badgeMasterRelay" class="px-2.5 py-0.5 text-xs rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-bold">
+                OFFLINE / STANDBY
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-0.5">One single 40A SSR/relay powers all household loads & shuts down supply on abnormal current.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <button id="btnMasterRelayToggle" class="w-full sm:w-auto px-4 py-2 bg-slate-800 text-slate-500 border border-slate-700 text-xs font-bold rounded-lg transition shadow cursor-not-allowed">
+            Relay Offline
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BLOCK 3: EDGE ANALYTICS & BACKEND STORAGE                             -->
+    <!-- ===================================================================== -->
+    <div id="blockAnalytics" class="hidden space-y-6">
+      <!-- Edge Analytics: Daily, Weekly, Monthly Readings & Power Cost Estimator -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-5">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-lg font-bold text-white">Edge Analytics & Backend Storage</h2>
+              <span id="backendStatusTag" class="text-[11px] bg-slate-800 text-slate-300 border border-slate-700 px-2.5 py-0.5 rounded-full font-semibold">Backend Saved in Flash</span>
+            </div>
+            <p class="text-xs text-slate-400 mt-0.5">Energy readings remain preserved & accessible even when the ESP32 is offline.</p>
+          </div>
+
+          <!-- Unit Price Input Box -->
+          <div class="flex items-center gap-2 bg-slate-950 border border-slate-800 p-2.5 rounded-lg shrink-0">
+            <label for="inUnitPrice" class="text-xs text-slate-300 font-medium">Unit Price (₹ / kWh):</label>
+            <input type="number" id="inUnitPrice" step="0.25" min="0.1" value="6.50" class="w-20 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm text-emerald-400 font-bold focus:outline-none focus:border-sky-500">
+            <button id="btnUpdateTariff" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded transition">
+              Calculate Cost
+            </button>
+          </div>
+        </div>
+
+        <!-- Daily / Weekly / Monthly Summary Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+            <div class="flex justify-between items-start">
+              <div>
+                <span class="text-xs uppercase font-semibold text-slate-400">Today's Usage (Daily)</span>
+                <div class="text-2xl font-bold text-white mt-1" id="valDailyKwh">6.40 kWh</div>
+              </div>
+              <span id="dailyStatusBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-medium">
+                Normal Current
+              </span>
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
+              <span class="text-slate-400">Est. Daily Cost:</span>
+              <span class="text-base font-bold text-emerald-400 font-mono" id="valDailyCost">₹41.60</span>
+            </div>
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+            <div class="flex justify-between items-start">
+              <div>
+                <span class="text-xs uppercase font-semibold text-slate-400">Weekly Usage (7 Days)</span>
+                <div class="text-2xl font-bold text-sky-400 mt-1" id="valWeeklyKwh">46.85 kWh</div>
+              </div>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-medium">
+                Avg 6.69 kWh/day
+              </span>
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
+              <span class="text-slate-400">Est. Weekly Cost:</span>
+              <span class="text-base font-bold text-emerald-400 font-mono" id="valWeeklyCost">₹304.53</span>
+            </div>
+          </div>
+
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+            <div class="flex justify-between items-start">
+              <div>
+                <span class="text-xs uppercase font-semibold text-slate-400">Monthly Usage (30 Days)</span>
+                <div class="text-2xl font-bold text-purple-400 mt-1" id="valMonthlyKwh">198.40 kWh</div>
+              </div>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-950 text-purple-300 border border-purple-800 font-medium">
+                Billing Cycle
+              </span>
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs">
+              <span class="text-slate-400">Est. Monthly Cost:</span>
+              <span class="text-base font-bold text-emerald-400 font-mono" id="valMonthlyCost">₹1,289.60</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Readings Period Tabs & Table -->
+        <div class="space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div class="flex flex-wrap gap-2">
+              <button id="tabBtnDaily" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition">
+                Daily Readings (Last 7 Days)
+              </button>
+              <button id="tabBtnWeekly" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+                Weekly Readings (4 Weeks)
+              </button>
+              <button id="tabBtnMonthly" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+                Monthly Readings (6 Months)
+              </button>
+            </div>
+            <div class="text-xs text-slate-400 flex items-center gap-3">
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Normal</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-400"></span> High Current Alert</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span> Low Current Alert</span>
+            </div>
+          </div>
+
+          <!-- Visual Graphs & Bars Grid -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Energy Consumption Bar Chart -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+              <div class="flex justify-between items-center mb-3">
+                <div>
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Energy Consumption Bars</h3>
+                  <p class="text-[11px] text-slate-500">Units (kWh) &amp; estimated cost per period</p>
+                </div>
+                <span id="barChartUnitLabel" class="text-[11px] font-mono text-sky-400 bg-sky-950/60 border border-sky-800/60 px-2 py-0.5 rounded">kWh</span>
+              </div>
+              <div id="analyticsBarChart" class="h-44 flex items-end justify-between gap-2 pt-4 pb-1 border-b border-slate-800/80">
+                <!-- Populated dynamically via JS -->
+              </div>
+            </div>
+
+            <!-- Peak Current Trend Line Graph -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+              <div class="flex justify-between items-center mb-3">
+                <div>
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Peak vs Min Current Trend</h3>
+                  <p class="text-[11px] text-slate-500">Current envelope against High Trip Limit</p>
+                </div>
+                <div class="flex items-center gap-2 text-[10px] text-slate-400">
+                  <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-amber-400 inline-block"></span> Peak (A)</span>
+                  <span class="flex items-center gap-1"><span class="w-2 h-0.5 bg-cyan-400 inline-block"></span> Min (A)</span>
+                </div>
+              </div>
+              <div id="analyticsLineChart" class="h-44 w-full">
+                <!-- Populated dynamically via JS -->
+              </div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-lg">
+            <table class="w-full text-left text-xs sm:text-sm">
+              <thead>
+                <tr class="text-slate-400 border-b border-slate-800 text-xs uppercase bg-slate-900/60">
+                  <th class="py-2.5 px-3" id="colHeaderPeriod">Date / Day</th>
+                  <th class="py-2.5 px-3">Units (kWh)</th>
+                  <th class="py-2.5 px-3">Min / Peak Current</th>
+                  <th class="py-2.5 px-3">Edge Current Diagnosis</th>
+                  <th class="py-2.5 px-3 text-right">Estimated Cost</th>
+                </tr>
+              </thead>
+              <tbody id="analyticsTableBody" class="divide-y divide-slate-800/60">
+                <!-- Populated dynamically via JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BLOCK 4: EDGE SAFETY & THRESHOLDS                                     -->
+    <!-- ===================================================================== -->
+    <div id="blockSafety" class="hidden space-y-6">
+      <!-- Safety & Edge Anomaly Threshold Panel -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-5">
+        <div class="border-b border-slate-800 pb-3">
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <span class="text-amber-500">⚡</span> Edge Safety & Thresholds
+          </h2>
+          <p class="text-xs text-slate-400">Configure high & low abnormal current limits for automatic SSR cutoff and alerts</p>
+        </div>
+
+        <!-- Current vs Limit Progress Bar -->
+        <div>
+          <div class="flex justify-between text-xs text-slate-300 mb-1">
+            <span>Load vs High Trip Limit</span>
+            <span id="loadPercentText">0% of 15.0A</span>
+          </div>
+          <div class="w-full bg-slate-950 border border-slate-800 h-3 rounded-full overflow-hidden">
+            <div id="currentProgressBar" class="bg-emerald-500 h-full rounded-full transition-all duration-300" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Set High Current Trip Limit Input -->
+          <div class="bg-slate-950 border border-slate-800 p-4 rounded-lg space-y-2">
+            <label for="inThreshold" class="text-xs font-medium text-slate-300 block">High Current Cutoff Limit (A)</label>
+            <div class="flex gap-2">
+              <input type="number" id="inThreshold" step="0.5" min="1" max="100" value="15.0" class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-500">
+              <button id="btnSetThreshold" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold rounded transition shrink-0">
+                Update
+              </button>
+            </div>
+            <span class="text-[11px] text-slate-500 block">Trips single SSR immediately when current exceeds limit.</span>
+          </div>
+
+          <!-- Set Low Current Anomaly Threshold Input -->
+          <div class="bg-slate-950 border border-slate-800 p-4 rounded-lg space-y-2">
+            <label for="inLowThreshold" class="text-xs font-medium text-slate-300 block">Low Current Alert Limit (A)</label>
+            <div class="flex gap-2">
+              <input type="number" id="inLowThreshold" step="0.05" min="0.01" max="10" value="0.25" class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-sky-500">
+              <button id="btnSetLowThreshold" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold rounded transition shrink-0">
+                Update
+              </button>
+            </div>
+            <span class="text-[11px] text-slate-500 block">Alerts if active load drops abnormally below limit.</span>
+          </div>
+        </div>
+
+        <!-- Master Relay Reset Action -->
+        <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row justify-between items-center gap-3">
+          <span class="text-xs text-slate-400">Restores mains power SSR & clears active edge alerts when safe</span>
+          <button id="btnManualReset" class="w-full sm:w-auto px-6 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm rounded-lg shadow-md transition flex items-center justify-center gap-2">
+            <span>↺</span> Reset / Re-Arm Supply Relay
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BLOCK 5: CONNECTED APPLIANCES & ADD APPLIANCES SECTION                -->
+    <!-- ===================================================================== -->
+    <div id="blockAppliances" class="hidden space-y-6">
+
+      <!-- Add New Appliance Section -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div class="border-b border-slate-800 pb-3">
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <span>➕</span> Add New Appliance
+          </h2>
+          <p class="text-xs text-slate-400">Add other household devices to track their rated power or current consumption</p>
+        </div>
+
+        <form id="addApplianceForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <div>
+            <label for="newAppName" class="block text-xs font-medium text-slate-300 mb-1">Appliance Name</label>
+            <input type="text" id="newAppName" placeholder="e.g. Water Heater" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label for="newAppDesc" class="block text-xs font-medium text-slate-300 mb-1">Load Type (Optional)</label>
+            <input type="text" id="newAppDesc" placeholder="e.g. Heating load" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <label for="newAppUnit" class="block text-xs font-medium text-slate-300 mb-1">Rating Input Mode</label>
+            <select id="newAppUnit" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-sky-500">
+              <option value="W">Power Rating (Watts - W)</option>
+              <option value="A">Current Rating (Amps - A)</option>
+            </select>
+          </div>
+          <div>
+            <label for="newAppValue" class="block text-xs font-medium text-slate-300 mb-1">Rated Value</label>
+            <input type="number" id="newAppValue" step="0.01" min="0.01" placeholder="e.g. 1500" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+          </div>
+          <div>
+            <button type="submit" id="btnAddAppliance" class="w-full px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-lg transition shadow">
+              + Add Appliance
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Connected Appliances Table -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h2 class="text-lg font-bold text-white">Connected Appliances</h2>
+            <p class="text-xs text-slate-400">All fed through single master relay &bull; Active load tracking &amp; manual rating upload</p>
+          </div>
+          <span class="text-xs bg-slate-800 text-slate-300 px-2.5 py-1 rounded">Single Relay System</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead>
+              <tr class="text-slate-400 border-b border-slate-800 text-xs uppercase">
+                <th class="py-3 px-2">Appliance</th>
+                <th class="py-3 px-2">Manual Rating Input</th>
+                <th class="py-3 px-2">Calculated / Rated</th>
+                <th class="py-3 px-2 text-center">Status</th>
+                <th class="py-3 px-2 text-right">Control</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60" id="applianceTableBody">
+              <!-- Populated dynamically from state.appliances -->
+            </tbody>
+          </table>
+        </div>
+
+        <div class="flex flex-col sm:flex-row justify-between items-center gap-3 pt-3 border-t border-slate-800">
+          <div class="text-xs text-slate-400">
+            Total Rated Active Load: <span class="font-bold text-sky-400 text-sm font-mono" id="sumActiveRatings">0.0 W</span>
+          </div>
+          <button id="btnUploadRatings" class="w-full sm:w-auto px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg transition shadow">
+            Save & Upload Ratings
+          </button>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast" class="fixed bottom-5 right-5 bg-slate-800 border border-slate-700 text-slate-100 text-xs px-4 py-2.5 rounded-lg shadow-xl hidden transition z-50">
+      Ratings saved successfully
+    </div>
+
+  </div>
+
+  <script>
+    const STORAGE_KEY = "pzem_esp32_edge_history_v1";
+    const APPLIANCES_STORAGE_KEY = "pzem_esp32_appliances_v1";
+
+    const defaultHistory = {
+      daily: [
+        { label: "Today (Oct 17)", kwh: 6.40, minI: 0.42, maxI: 4.10, status: "normal", note: "Within normal load envelope" },
+        { label: "Yesterday (Oct 16)", kwh: 7.15, minI: 0.38, maxI: 16.40, status: "high", note: "High Current Alert (16.4A AC surge)" },
+        { label: "Oct 15", kwh: 5.90, minI: 0.40, maxI: 3.85, status: "normal", note: "Normal daily load cycle" },
+        { label: "Oct 14", kwh: 4.80, minI: 0.05, maxI: 3.20, status: "low", note: "Low Current Alert (0.05A open-circuit drop)" },
+        { label: "Oct 13", kwh: 6.95, minI: 0.45, maxI: 5.10, status: "normal", note: "Normal daily load cycle" },
+        { label: "Oct 12", kwh: 8.20, minI: 0.50, maxI: 11.80, status: "normal", note: "Heavy AC usage, within safety limit" },
+        { label: "Oct 11", kwh: 7.45, minI: 0.41, maxI: 6.20, status: "normal", note: "Normal daily load cycle" }
+      ],
+      weekly: [
+        { label: "Current Week (W3 Oct)", kwh: 46.85, minI: 0.05, maxI: 16.40, status: "high", note: "1 High & 1 Low current event logged" },
+        { label: "Week 2 Oct", kwh: 51.20, minI: 0.39, maxI: 12.50, status: "normal", note: "All days within normal thresholds" },
+        { label: "Week 1 Oct", kwh: 48.90, minI: 0.08, maxI: 9.80, status: "low", note: "Low current anomaly on Oct 3" },
+        { label: "Week 4 Sep", kwh: 51.45, minI: 0.44, maxI: 13.10, status: "normal", note: "Normal weekly baseline" }
+      ],
+      monthly: [
+        { label: "October (Current MTD)", kwh: 198.40, minI: 0.05, maxI: 16.40, status: "high", note: "2 anomalies detected by Edge Engine" },
+        { label: "September", kwh: 214.60, minI: 0.35, maxI: 14.20, status: "normal", note: "Normal monthly operation" },
+        { label: "August", kwh: 228.10, minI: 0.40, maxI: 17.10, status: "high", note: "Overcurrent trip recorded Aug 19" },
+        { label: "July", kwh: 205.80, minI: 0.38, maxI: 13.50, status: "normal", note: "Normal monthly operation" },
+        { label: "June", kwh: 242.00, minI: 0.06, maxI: 14.80, status: "low", note: "Low current open-load warning Jun 11" },
+        { label: "May", kwh: 265.30, minI: 0.45, maxI: 14.90, status: "normal", note: "Peak summer AC load" }
+      ]
+    };
+
+    const defaultAppliances = [
+      { id: "bulb",   name: "Light / Bulb",       desc: "Only Current (A) input", unit: "A", value: 0.09, on: false, color: "bg-amber-400",  builtin: true },
+      { id: "fan",    name: "Ceiling Fan",        desc: "Inductive load",         unit: "W", value: 75,   on: false, color: "bg-sky-400",    builtin: true },
+      { id: "tv",     name: "Television (TV)",    desc: "LED Display",            unit: "W", value: 120,  on: false, color: "bg-indigo-400", builtin: true },
+      { id: "fridge", name: "Refrigerator",       desc: "Cyclic compressor",      unit: "W", value: 250,  on: false, color: "bg-teal-400",   builtin: true },
+      { id: "ac",     name: "Air Conditioner (AC)", desc: "Heavy Load",           unit: "W", value: 1800, on: false, color: "bg-blue-400",   builtin: true }
+    ];
+
+    function loadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {
+        console.warn("Storage access restricted:", e);
+      }
+      return fallback;
+    }
+
+    function saveJSON(key, data) {
+      try {
+        localStorage.setItem(key, JSON.stringify(data));
+      } catch (e) {
+        console.warn("Could not write to local storage:", e);
+      }
+    }
+
+    const cachedData = loadJSON(STORAGE_KEY, defaultHistory);
+    const cachedAppliances = loadJSON(APPLIANCES_STORAGE_KEY, defaultAppliances);
+
+    const state = {
+      isEspConnected: false,
+      lastPacketTime: 0,
+      masterRelayOn: false,
+      voltage: 0.0,
+      current: 0.00,
+      power: 0,
+      energy: 14.82,
+      frequency: 0.0,
+      pf: 0.00,
+      threshold: 15.0,
+      lowThreshold: 0.25,
+      isTripped: false,
+      isLowCurrentAlert: false,
+      unitPrice: 6.50,
+      activePage: "dashboard", // "dashboard" | "appliances"
+      activeTab: "daily",      // "daily" | "weekly" | "monthly"
+      appliances: Array.isArray(cachedAppliances) && cachedAppliances.length > 0 ? cachedAppliances : defaultAppliances,
+      dailyHistory: cachedData.daily || defaultHistory.daily,
+      weeklyHistory: cachedData.weekly || defaultHistory.weekly,
+      monthlyHistory: cachedData.monthly || defaultHistory.monthly
+    };
+
+    // DOM Elements
+    const navBtnDashboard = document.getElementById("navBtnDashboard");
+    const navBtnMasterRelay = document.getElementById("navBtnMasterRelay");
+    const navBtnAnalytics = document.getElementById("navBtnAnalytics");
+    const navBtnSafety = document.getElementById("navBtnSafety");
+    const navBtnAppliances = document.getElementById("navBtnAppliances");
+
+    const blockDashboard = document.getElementById("blockDashboard");
+    const blockMasterRelay = document.getElementById("blockMasterRelay");
+    const blockAnalytics = document.getElementById("blockAnalytics");
+    const blockSafety = document.getElementById("blockSafety");
+    const blockAppliances = document.getElementById("blockAppliances");
+    const applianceCountBadge = document.getElementById("applianceCountBadge");
+
+    const valV = document.getElementById("valVoltage");
+    const valI = document.getElementById("valCurrent");
+    const valP = document.getElementById("valPower");
+    const valE = document.getElementById("valEnergy");
+    const valF = document.getElementById("valFreq");
+    const valPF = document.getElementById("valPF");
+    const banner = document.getElementById("tripAlertBanner");
+    const lowCurrentBanner = document.getElementById("lowCurrentBanner");
+    const lowCurrentMsg = document.getElementById("lowCurrentMsg");
+    const liveDot = document.getElementById("liveDot");
+    const connBadge = document.getElementById("connBadge");
+    const connStatusText = document.getElementById("connStatusText");
+    const toast = document.getElementById("toast");
+    const backendStatusTag = document.getElementById("backendStatusTag");
+
+    const badgeMasterRelay = document.getElementById("badgeMasterRelay");
+    const btnMasterRelayToggle = document.getElementById("btnMasterRelayToggle");
+    const relayIndicatorIcon = document.getElementById("relayIndicatorIcon");
+
+    const inUnitPrice = document.getElementById("inUnitPrice");
+    const btnUpdateTariff = document.getElementById("btnUpdateTariff");
+    const valDailyKwh = document.getElementById("valDailyKwh");
+    const valDailyCost = document.getElementById("valDailyCost");
+    const dailyStatusBadge = document.getElementById("dailyStatusBadge");
+    const valWeeklyKwh = document.getElementById("valWeeklyKwh");
+    const valWeeklyCost = document.getElementById("valWeeklyCost");
+    const valMonthlyKwh = document.getElementById("valMonthlyKwh");
+    const valMonthlyCost = document.getElementById("valMonthlyCost");
+    const tabBtnDaily = document.getElementById("tabBtnDaily");
+    const tabBtnWeekly = document.getElementById("tabBtnWeekly");
+    const tabBtnMonthly = document.getElementById("tabBtnMonthly");
+    const colHeaderPeriod = document.getElementById("colHeaderPeriod");
+    const analyticsTableBody = document.getElementById("analyticsTableBody");
+    const analyticsBarChart = document.getElementById("analyticsBarChart");
+    const analyticsLineChart = document.getElementById("analyticsLineChart");
+
+    const inThreshold = document.getElementById("inThreshold");
+    const inLowThreshold = document.getElementById("inLowThreshold");
+    const currentProgressBar = document.getElementById("currentProgressBar");
+    const loadPercentText = document.getElementById("loadPercentText");
+
+    const btnSetThreshold = document.getElementById("btnSetThreshold");
+    const btnSetLowThreshold = document.getElementById("btnSetLowThreshold");
+    const btnClearLowAlert = document.getElementById("btnClearLowAlert");
+    const btnManualReset = document.getElementById("btnManualReset");
+    const bannerResetBtn = document.getElementById("bannerResetBtn");
+
+    // Appliance Block Elements
+    const addApplianceForm = document.getElementById("addApplianceForm");
+    const newAppName = document.getElementById("newAppName");
+    const newAppDesc = document.getElementById("newAppDesc");
+    const newAppUnit = document.getElementById("newAppUnit");
+    const newAppValue = document.getElementById("newAppValue");
+    const applianceTableBody = document.getElementById("applianceTableBody");
+    const sumActiveRatings = document.getElementById("sumActiveRatings");
+    const btnUploadRatings = document.getElementById("btnUploadRatings");
+
+    function showToast(msg) {
+      toast.innerText = msg;
+      toast.classList.remove("hidden");
+      setTimeout(() => { toast.classList.add("hidden"); }, 2600);
+    }
+
+    // Separate Page / Block Switching
+    const pageMap = {
+      dashboard: { btn: navBtnDashboard, block: blockDashboard },
+      masterRelay: { btn: navBtnMasterRelay, block: blockMasterRelay },
+      analytics: { btn: navBtnAnalytics, block: blockAnalytics },
+      safety: { btn: navBtnSafety, block: blockSafety },
+      appliances: { btn: navBtnAppliances, block: blockAppliances }
+    };
+
+    const activeNavClass = "flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-sky-600 text-white shadow transition flex items-center justify-center gap-2";
+    const inactiveNavClass = "flex-1 sm:flex-none px-4 py-2.5 text-xs sm:text-sm font-bold rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 transition flex items-center justify-center gap-2";
+
+    function switchPage(page) {
+      state.activePage = page;
+      Object.entries(pageMap).forEach(([key, entry]) => {
+        if (key === page) {
+          entry.block.classList.remove("hidden");
+          entry.btn.className = activeNavClass;
+        } else {
+          entry.block.classList.add("hidden");
+          entry.btn.className = inactiveNavClass;
+        }
+      });
+    }
+
+    navBtnDashboard.addEventListener("click", () => switchPage("dashboard"));
+    navBtnMasterRelay.addEventListener("click", () => switchPage("masterRelay"));
+    navBtnAnalytics.addEventListener("click", () => switchPage("analytics"));
+    navBtnSafety.addEventListener("click", () => switchPage("safety"));
+    navBtnAppliances.addEventListener("click", () => switchPage("appliances"));
+
+    // =========================================================================
+    // CLOUD / HTTPS CONNECTION CONFIG (for https://smartmeterkucet.netlify.app/)
+    // Replace YOUR-BACKEND.onrender.com with your deployed Flask app.py URL
+    // =========================================================================
+    const DEFAULT_API_BASE = (window.location.protocol === "file:" || window.location.hostname === "") ? "" : window.location.origin;
+    const urlParams = new URLSearchParams(window.location.search);
+    const API_BASE = (urlParams.get("api") || DEFAULT_API_BASE).replace(/\/+$/, "");
+
+    let pollTimer = null;
+
+    function initWebSocket() {
+      state.isEspConnected = false;
+      updateConnectionBadge();
+
+      // Skip polling if placeholder URL has not been replaced yet
+      if (!API_BASE) {
+        return;
+      }
+
+      async function pollBackend() {
+        try {
+          const res = await fetch(`${API_BASE}/api/latest`, { cache: "no-store" });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const payload = await res.json();
+
+          if (!payload.online || !payload.data) {
+            state.isEspConnected = false;
+            updateConnectionBadge();
+            render();
+            return;
+          }
+
+          const d = payload.data;
+          state.lastPacketTime = Date.now();
+          state.isEspConnected = true;
+          updateConnectionBadge();
+
+          state.voltage = Number(d.v) || 0;
+          state.current = Number(d.i) || 0;
+          state.power = Number(d.p) || 0;
+          state.energy = Number(d.e) || 0;
+          state.pf = Number(d.pf) || 0;
+          if (d.f !== undefined) state.frequency = Number(d.f) || 0;
+          state.isTripped = Boolean(d.trip);
+          state.threshold = Number(d.limit) || state.threshold;
+          if (d.relay !== undefined) state.masterRelayOn = Boolean(d.relay);
+          if (d.low_limit !== undefined) state.lowThreshold = Number(d.low_limit) || state.lowThreshold;
+          if (d.low_alert !== undefined) state.isLowCurrentAlert = Boolean(d.low_alert);
+
+          // Sync built-in appliance states & ratings from ESP32
+          const syncMap = {
+            bulb:   { on: d.s_bulb,   val: d.r_bulb_i },
+            fan:    { on: d.s_fan,    val: d.r_fan_p },
+            tv:     { on: d.s_tv,     val: d.r_tv_p },
+            fridge: { on: d.s_fridge, val: d.r_fridge_p },
+            ac:     { on: d.s_ac,     val: d.r_ac_p }
+          };
+          state.appliances.forEach(app => {
+            if (syncMap[app.id]) {
+              if (syncMap[app.id].on !== undefined) app.on = Boolean(syncMap[app.id].on);
+              if (syncMap[app.id].val !== undefined) app.value = Number(syncMap[app.id].val) || app.value;
+            }
+          });
+
+          if (d.daily_kwh !== undefined) {
+            state.dailyHistory[0].kwh = Number(d.daily_kwh) || 0;
+          }
+
+          saveJSON(STORAGE_KEY, {
+            daily: state.dailyHistory,
+            weekly: state.weeklyHistory,
+            monthly: state.monthlyHistory
+          });
+
+          render();
+        } catch (err) {
+          state.isEspConnected = false;
+          updateConnectionBadge();
+          render();
+        }
+      }
+
+      pollBackend();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollBackend, 3000);
+    }
+
+    // Watchdog: flips badge Offline if no live packet arrives within 6s
+    setInterval(() => {
+      if (state.isEspConnected && Date.now() - state.lastPacketTime > 8000) {
+        state.isEspConnected = false;
+        updateConnectionBadge();
+        render();
+      }
+    }, 2000);
+
+    async function sendToESP32(payload) {
+      if (!state.isEspConnected || !API_BASE) return;
+      try {
+        await fetch(`${API_BASE}/api/command`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {
+        showToast("Failed to reach backend server");
+      }
+    }
+
+    function toggleMasterRelay() {
+      if (!state.isEspConnected) {
+        showToast("System is Offline. Cannot operate relay.");
+        return;
+      }
+      if (state.isTripped) {
+        showToast("Cannot close relay while Overcurrent Trip is active. Reset first!");
+        return;
+      }
+      state.masterRelayOn = !state.masterRelayOn;
+      sendToESP32({ set_relay: state.masterRelayOn });
+      render();
+      showToast(state.masterRelayOn ? "Single Master Relay CLOSED (Mains ON)" : "Single Master Relay OPEN (Mains Cut Off)");
+    }
+
+    btnMasterRelayToggle.addEventListener("click", toggleMasterRelay);
+
+    function toggleDevice(appId) {
+      if (!state.isEspConnected) {
+        showToast("System is Offline. Connect ESP32 to switch loads.");
+        return;
+      }
+      const app = state.appliances.find(a => a.id === appId);
+      if (!app) return;
+      app.on = !app.on;
+      state.isLowCurrentAlert = false;
+      saveJSON(APPLIANCES_STORAGE_KEY, state.appliances);
+      sendToESP32({ toggle: appId, state: app.on });
+      renderAppliances();
+    }
+
+    function removeAppliance(appId) {
+      state.appliances = state.appliances.filter(a => a.id !== appId);
+      saveJSON(APPLIANCES_STORAGE_KEY, state.appliances);
+      renderAppliances();
+      showToast("Appliance removed");
+    }
+
+    // Add New Appliance Form Submit
+    addApplianceForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = newAppName.value.trim();
+      const desc = newAppDesc.value.trim() || (newAppUnit.value === "A" ? "Current (A) input" : "Custom appliance");
+      const unit = newAppUnit.value;
+      const val = parseFloat(newAppValue.value);
+
+      if (!name || isNaN(val) || val <= 0) {
+        showToast("Please enter a valid appliance name and rating.");
+        return;
+      }
+
+      const palette = ["bg-emerald-400", "bg-cyan-400", "bg-pink-400", "bg-orange-400", "bg-violet-400"];
+      const color = palette[state.appliances.length % palette.length];
+      const newApp = {
+        id: "custom_" + Date.now(),
+        name: name,
+        desc: desc,
+        unit: unit,
+        value: val,
+        on: false,
+        color: color,
+        builtin: false
+      };
+
+      state.appliances.push(newApp);
+      saveJSON(APPLIANCES_STORAGE_KEY, state.appliances);
+
+      newAppName.value = "";
+      newAppDesc.value = "";
+      newAppValue.value = "";
+
+      renderAppliances();
+      showToast(`${name} added to Connected Appliances`);
+    });
+
+    // Save & Upload Ratings
+    function saveRatings() {
+      const inputs = applianceTableBody.querySelectorAll("input[data-app-id]");
+      inputs.forEach(inp => {
+        const app = state.appliances.find(a => a.id === inp.dataset.appId);
+        if (app) {
+          const parsed = parseFloat(inp.value);
+          if (!isNaN(parsed) && parsed >= 0) {
+            app.value = parsed;
+          }
+        }
+      });
+
+      saveJSON(APPLIANCES_STORAGE_KEY, state.appliances);
+
+      const getVal = (id, fallback) => {
+        const a = state.appliances.find(x => x.id === id);
+        return a ? a.value : fallback;
+      };
+
+      sendToESP32({
+        update_ratings: true,
+        bulb_i: getVal("bulb", 0.09),
+        fan_p: getVal("fan", 75),
+        tv_p: getVal("tv", 120),
+        fridge_p: getVal("fridge", 250),
+        ac_p: getVal("ac", 1800),
+        custom_appliances: state.appliances.filter(a => !a.builtin)
+      });
+
+      renderAppliances();
+      showToast("Appliance ratings saved & uploaded");
+    }
+
+    btnUploadRatings.addEventListener("click", saveRatings);
+
+    // Event delegation for appliance table buttons & inputs
+    applianceTableBody.addEventListener("click", (e) => {
+      const toggleBtn = e.target.closest("button[data-toggle-id]");
+      if (toggleBtn) {
+        toggleDevice(toggleBtn.dataset.toggleId);
+        return;
+      }
+      const removeBtn = e.target.closest("button[data-remove-id]");
+      if (removeBtn) {
+        removeAppliance(removeBtn.dataset.removeId);
+      }
+    });
+
+    applianceTableBody.addEventListener("input", (e) => {
+      const inp = e.target.closest("input[data-app-id]");
+      if (!inp) return;
+      const app = state.appliances.find(a => a.id === inp.dataset.appId);
+      if (app) {
+        const parsed = parseFloat(inp.value);
+        app.value = !isNaN(parsed) && parsed >= 0 ? parsed : 0;
+        updateApplianceTotalsDisplay();
+      }
+    });
+
+    function getAppWatts(app) {
+      const v = state.voltage > 0 ? state.voltage : 230;
+      const pf = state.pf > 0 ? state.pf : 0.96;
+      return app.unit === "A" ? v * app.value * pf : app.value;
+    }
+
+    function updateApplianceTotalsDisplay() {
+      let sum = 0;
+      state.appliances.forEach(app => {
+        const w = getAppWatts(app);
+        const calcCell = document.getElementById("calc_" + app.id);
+        if (calcCell) calcCell.innerText = w.toFixed(app.unit === "A" ? 1 : 0) + " W";
+        if (app.on) sum += w;
+      });
+      sumActiveRatings.innerText = sum.toFixed(1) + " W";
+    }
+
+    function renderAppliances() {
+      applianceCountBadge.innerText = state.appliances.length;
+
+      if (state.appliances.length === 0) {
+        applianceTableBody.innerHTML = `
+          <tr>
+            <td colspan="5" class="py-6 text-center text-xs text-slate-500">
+              No connected appliances. Use the Add New Appliance form above to add one.
+            </td>
+          </tr>
+        `;
+        updateApplianceTotalsDisplay();
+        return;
+      }
+
+      applianceTableBody.innerHTML = state.appliances.map(app => {
+        const w = getAppWatts(app);
+        const wText = w.toFixed(app.unit === "A" ? 1 : 0) + " W";
+        const stepAttr = app.unit === "A" ? 'step="0.01"' : 'step="1"';
+
+        const statusBadge = app.on
+          ? `<span class="px-2 py-0.5 text-xs rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-medium">ON</span>`
+          : `<span class="px-2 py-0.5 text-xs rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-medium">OFF</span>`;
+
+        const toggleBtn = app.on
+          ? `<button data-toggle-id="${app.id}" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition">Turn OFF</button>`
+          : `<button data-toggle-id="${app.id}" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Turn ON</button>`;
+
+        const removeBtn = `<button data-remove-id="${app.id}" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-red-950/70 hover:bg-red-900 text-red-300 border border-red-800/80 transition" title="Remove appliance">Remove</button>`;
+
+        return `
+          <tr class="hover:bg-slate-800/30 transition">
+            <td class="py-3 px-2 font-medium text-slate-200">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full ${app.color}"></span>
+                <span>${escapeHtml(app.name)}</span>
+              </div>
+              <span class="text-[11px] text-slate-500 block">${escapeHtml(app.desc)}</span>
+            </td>
+            <td class="py-3 px-2">
+              <div class="flex items-center gap-1.5">
+                <input type="number" data-app-id="${app.id}" ${stepAttr} min="0" value="${app.value}" class="w-20 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-sky-500">
+                <span class="text-xs text-slate-400">${app.unit}</span>
+              </div>
+            </td>
+            <td id="calc_${app.id}" class="py-3 px-2 font-mono ${app.unit === "A" ? "text-sky-400 font-medium" : "text-slate-300"}">${wText}</td>
+            <td class="py-3 px-2 text-center">${statusBadge}</td>
+            <td class="py-3 px-2 text-right">
+              <div class="flex items-center justify-end gap-1.5">
+                ${toggleBtn}
+                ${removeBtn}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      updateApplianceTotalsDisplay();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // Tariff / Unit Price
+    function updateTariff() {
+      const rate = parseFloat(inUnitPrice.value);
+      if (!isNaN(rate) && rate >= 0) {
+        state.unitPrice = rate;
+        sendToESP32({ set_unit_price: rate });
+        render();
+        showToast(`Tariff updated to ₹${rate.toFixed(2)} per unit`);
+      }
+    }
+
+    btnUpdateTariff.addEventListener("click", updateTariff);
+    inUnitPrice.addEventListener("input", () => {
+      const rate = parseFloat(inUnitPrice.value);
+      if (!isNaN(rate) && rate >= 0) {
+        state.unitPrice = rate;
+        render();
+      }
+    });
+
+    // Analytics Period Tab Switching
+    function setTab(tabName) {
+      state.activeTab = tabName;
+      tabBtnDaily.className = tabName === "daily"
+        ? "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition"
+        : "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition";
+      tabBtnWeekly.className = tabName === "weekly"
+        ? "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition"
+        : "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition";
+      tabBtnMonthly.className = tabName === "monthly"
+        ? "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition"
+        : "px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition";
+      renderAnalyticsTable();
+    }
+
+    tabBtnDaily.addEventListener("click", () => setTab("daily"));
+    tabBtnWeekly.addEventListener("click", () => setTab("weekly"));
+    tabBtnMonthly.addEventListener("click", () => setTab("monthly"));
+
+    function updateThreshold() {
+      const val = parseFloat(inThreshold.value) || 15.0;
+      state.threshold = val;
+      sendToESP32({ set_limit: val });
+      render();
+      showToast(`High current cutoff set to ${val.toFixed(1)} A`);
+    }
+
+    btnSetThreshold.addEventListener("click", updateThreshold);
+
+    function updateLowThreshold() {
+      const val = parseFloat(inLowThreshold.value) || 0.25;
+      state.lowThreshold = val;
+      sendToESP32({ set_low_limit: val });
+      render();
+      showToast(`Low current threshold set to ${val.toFixed(2)} A`);
+    }
+
+    btnSetLowThreshold.addEventListener("click", updateLowThreshold);
+
+    function resetRelay() {
+      state.isTripped = false;
+      state.isLowCurrentAlert = false;
+      state.masterRelayOn = state.isEspConnected;
+      state.dailyHistory[0].status = "normal";
+      state.dailyHistory[0].note = "Restored to normal operation";
+      sendToESP32({ reset_trip: true });
+      render();
+      showToast("Single master relay re-armed & alerts cleared");
+    }
+
+    btnManualReset.addEventListener("click", resetRelay);
+    bannerResetBtn.addEventListener("click", resetRelay);
+    btnClearLowAlert.addEventListener("click", resetRelay);
+
+    function renderAnalyticsTable() {
+      let rows = [];
+      if (state.activeTab === "daily") {
+        colHeaderPeriod.innerText = "Date / Day";
+        rows = state.dailyHistory;
+      } else if (state.activeTab === "weekly") {
+        colHeaderPeriod.innerText = "Week Period";
+        rows = state.weeklyHistory;
+      } else {
+        colHeaderPeriod.innerText = "Billing Month";
+        rows = state.monthlyHistory;
+      }
+
+      const maxKwh = Math.max(...rows.map(r => r.kwh), 1);
+
+      analyticsTableBody.innerHTML = rows.map(r => {
+        const cost = (r.kwh * state.unitPrice).toFixed(2);
+        const pct = Math.min(100, Math.round((r.kwh / maxKwh) * 100));
+        let barColor = "bg-emerald-500";
+        let badgeHtml = `<span class="px-2 py-0.5 text-[11px] rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-medium">Normal</span>`;
+        if (r.status === "high") {
+          barColor = "bg-red-500";
+          badgeHtml = `<span class="px-2 py-0.5 text-[11px] rounded-full bg-red-950 text-red-400 border border-red-800 font-medium">High Current Alert</span>`;
+        } else if (r.status === "low") {
+          barColor = "bg-amber-500";
+          badgeHtml = `<span class="px-2 py-0.5 text-[11px] rounded-full bg-amber-950 text-amber-400 border border-amber-800 font-medium">Low Current Alert</span>`;
+        }
+        return `
+          <tr class="hover:bg-slate-900/50 transition">
+            <td class="py-2.5 px-3 font-medium text-slate-200">${r.label}</td>
+            <td class="py-2.5 px-3">
+              <div class="font-mono text-sky-400 font-semibold">${r.kwh.toFixed(2)} kWh</div>
+              <div class="w-24 bg-slate-900 h-1.5 rounded-full mt-1 overflow-hidden">
+                <div class="${barColor} h-full rounded-full" style="width: ${pct}%"></div>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 font-mono text-slate-300 text-xs">${r.minI.toFixed(2)}A / ${r.maxI.toFixed(2)}A</td>
+            <td class="py-2.5 px-3">
+              <div class="flex flex-col sm:flex-row sm:items-center gap-1.5">
+                ${badgeHtml}
+                <span class="text-[11px] text-slate-400">${r.note}</span>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">₹${cost}</td>
+          </tr>
+        `;
+      }).join("");
+
+      renderAnalyticsCharts(rows);
+    }
+
+    function renderAnalyticsCharts(rows) {
+      if (!analyticsBarChart || !analyticsLineChart || rows.length === 0) return;
+
+      // Chronological order (oldest -> newest) for charts
+      const ordered = [...rows].reverse();
+      const maxKwh = Math.max(...ordered.map(r => r.kwh), 1);
+
+      analyticsBarChart.innerHTML = ordered.map(r => {
+        const heightPct = Math.max(8, Math.round((r.kwh / maxKwh) * 100));
+        const cost = (r.kwh * state.unitPrice).toFixed(0);
+        const shortLabel = r.label.split(" ")[0].slice(0, 7);
+        let gradClass = "from-emerald-600 to-emerald-400";
+        if (r.status === "high") gradClass = "from-red-600 to-red-400";
+        else if (r.status === "low") gradClass = "from-amber-600 to-amber-400";
+
+        return `
+          <div class="flex-1 flex flex-col items-center justify-end h-full group" title="${r.label}: ${r.kwh.toFixed(2)} kWh (₹${cost})">
+            <span class="text-[10px] font-mono text-slate-300 mb-1">${r.kwh.toFixed(1)}</span>
+            <div class="w-full max-w-[34px] flex-1 flex items-end">
+              <div class="w-full bg-gradient-to-t ${gradClass} rounded-t-md transition-all duration-300 group-hover:brightness-110" style="height: ${heightPct}%;"></div>
+            </div>
+            <span class="text-[10px] text-slate-400 mt-1.5 truncate max-w-full">${shortLabel}</span>
+          </div>
+        `;
+      }).join("");
+
+      // SVG Line & Area Graph for Peak vs Min Current
+      const w = 420;
+      const h = 155;
+      const padL = 30;
+      const padR = 14;
+      const padT = 14;
+      const padB = 24;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      const maxI = Math.max(...ordered.map(r => r.maxI), state.threshold, 5) * 1.12;
+      const xStep = ordered.length > 1 ? plotW / (ordered.length - 1) : 0;
+
+      const getX = (i) => ordered.length > 1 ? padL + i * xStep : padL + plotW / 2;
+      const getY = (val) => padT + plotH - (val / maxI) * plotH;
+
+      const peakPts = ordered.map((r, i) => `${getX(i).toFixed(1)},${getY(r.maxI).toFixed(1)}`);
+      const minPts = ordered.map((r, i) => `${getX(i).toFixed(1)},${getY(r.minI).toFixed(1)}`);
+      const areaPts = `${padL},${padT + plotH} ${peakPts.join(" ")} ${getX(ordered.length - 1).toFixed(1)},${padT + plotH}`;
+
+      const threshY = getY(state.threshold).toFixed(1);
+
+      const gridLines = [0, 0.5, 1].map(frac => {
+        const val = (maxI * frac).toFixed(0);
+        const y = getY(maxI * frac).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#1e293b" stroke-width="1" />
+          <text x="${padL - 5}" y="${Number(y) + 3}" fill="#64748b" font-size="9" text-anchor="end">${val}A</text>
+        `;
+      }).join("");
+
+      const nodesHtml = ordered.map((r, i) => {
+        const x = getX(i).toFixed(1);
+        const yPeak = getY(r.maxI).toFixed(1);
+        const yMin = getY(r.minI).toFixed(1);
+        const dotColor = r.status === "high" ? "#f87171" : (r.status === "low" ? "#fbbf24" : "#34d399");
+        const shortLabel = r.label.split(" ")[0].slice(0, 6);
+        return `
+          <circle cx="${x}" cy="${yPeak}" r="3.5" fill="${dotColor}" stroke="#020617" stroke-width="1.5">
+            <title>${r.label} Peak: ${r.maxI.toFixed(2)}A</title>
+          </circle>
+          <circle cx="${x}" cy="${yMin}" r="2.5" fill="#22d3ee" stroke="#020617" stroke-width="1">
+            <title>${r.label} Min: ${r.minI.toFixed(2)}A</title>
+          </circle>
+          <text x="${x}" y="${h - 6}" fill="#94a3b8" font-size="9" text-anchor="middle">${shortLabel}</text>
+        `;
+      }).join("");
+
+      analyticsLineChart.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-full overflow-visible">
+          <defs>
+            <linearGradient id="peakAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.32" />
+              <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          <line x1="${padL}" y1="${threshY}" x2="${w - padR}" y2="${threshY}" stroke="#ef4444" stroke-width="1" stroke-dasharray="4 3" opacity="0.85" />
+          <text x="${w - padR}" y="${Number(threshY) - 4}" fill="#f87171" font-size="8.5" text-anchor="end">Trip ${state.threshold.toFixed(1)}A</text>
+          <polygon points="${areaPts}" fill="url(#peakAreaGrad)" />
+          <polyline fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${peakPts.join(" ")}" />
+          <polyline fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-dasharray="3 2" stroke-linecap="round" stroke-linejoin="round" points="${minPts.join(" ")}" />
+          ${nodesHtml}
+        </svg>
+      `;
+    }
+
+    function render() {
+      // Single Master Relay UI
+      if (!state.isEspConnected) {
+        badgeMasterRelay.innerText = "OFFLINE / STANDBY";
+        badgeMasterRelay.className = "px-2.5 py-0.5 text-xs rounded-full bg-slate-800 text-slate-400 border border-slate-700 font-bold";
+        btnMasterRelayToggle.innerText = "Relay Offline";
+        btnMasterRelayToggle.className = "w-full sm:w-auto px-4 py-2 bg-slate-800 text-slate-500 border border-slate-700 text-xs font-bold rounded-lg cursor-not-allowed";
+        relayIndicatorIcon.className = "w-10 h-10 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-500 font-bold text-lg shadow-inner";
+        relayIndicatorIcon.innerText = "⚡";
+      } else if (state.isTripped || !state.masterRelayOn) {
+        badgeMasterRelay.innerText = state.isTripped ? "TRIPPED (OVERCURRENT SHUTDOWN)" : "OPEN (MANUAL OFF)";
+        badgeMasterRelay.className = "px-2.5 py-0.5 text-xs rounded-full bg-red-950 text-red-400 border border-red-800 font-bold";
+        btnMasterRelayToggle.innerText = "Switch Master Relay ON";
+        btnMasterRelayToggle.className = "w-full sm:w-auto px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition shadow cursor-pointer";
+        relayIndicatorIcon.className = "w-10 h-10 rounded-xl bg-red-950 border border-red-800 flex items-center justify-center text-red-400 font-bold text-lg shadow-inner animate-pulse";
+        relayIndicatorIcon.innerText = "✕";
+      } else {
+        badgeMasterRelay.innerText = "CLOSED (MAINS POWER ON)";
+        badgeMasterRelay.className = "px-2.5 py-0.5 text-xs rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-bold";
+        btnMasterRelayToggle.innerText = "Switch Master Relay OFF";
+        btnMasterRelayToggle.className = "w-full sm:w-auto px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold rounded-lg transition shadow cursor-pointer";
+        relayIndicatorIcon.className = "w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-800 flex items-center justify-center text-emerald-400 font-bold text-lg shadow-inner";
+        relayIndicatorIcon.innerText = "⚡";
+      }
+
+      // Banners
+      banner.classList.toggle("hidden", !state.isTripped);
+      lowCurrentBanner.classList.toggle("hidden", !(state.isLowCurrentAlert && !state.isTripped));
+
+      // Live Telemetry
+      if (state.isEspConnected && state.masterRelayOn && !state.isTripped) {
+        valV.innerText = state.voltage.toFixed(1) + " V";
+        valI.innerText = state.current.toFixed(2) + " A";
+        valP.innerText = Math.round(state.power) + " W";
+        valF.innerText = state.frequency.toFixed(1) + " Hz";
+        valPF.innerText = state.pf.toFixed(2);
+      } else {
+        valV.innerText = "-- V";
+        valI.innerText = "-- A";
+        valP.innerText = "-- W";
+        valF.innerText = "-- Hz";
+        valPF.innerText = "--";
+      }
+      valE.innerText = state.energy.toFixed(2) + " kWh";
+
+      // Summary Cards
+      const todayKwh = state.dailyHistory[0].kwh;
+      const weeklyKwh = state.weeklyHistory[0].kwh;
+      const monthlyKwh = state.monthlyHistory[0].kwh;
+
+      valDailyKwh.innerText = todayKwh.toFixed(2) + " kWh";
+      valDailyCost.innerText = "₹" + (todayKwh * state.unitPrice).toFixed(2);
+      valWeeklyKwh.innerText = weeklyKwh.toFixed(2) + " kWh";
+      valWeeklyCost.innerText = "₹" + (weeklyKwh * state.unitPrice).toFixed(2);
+      valMonthlyKwh.innerText = monthlyKwh.toFixed(2) + " kWh";
+      valMonthlyCost.innerText = "₹" + (monthlyKwh * state.unitPrice).toFixed(2);
+
+      if (state.isTripped || state.dailyHistory[0].status === "high") {
+        dailyStatusBadge.innerText = "High Current Alert";
+        dailyStatusBadge.className = "text-[11px] px-2 py-0.5 rounded-full bg-red-950 text-red-400 border border-red-800 font-medium";
+      } else if (state.isLowCurrentAlert || state.dailyHistory[0].status === "low") {
+        dailyStatusBadge.innerText = "Low Current Alert";
+        dailyStatusBadge.className = "text-[11px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-400 border border-amber-800 font-medium";
+      } else {
+        dailyStatusBadge.innerText = "Normal Current";
+        dailyStatusBadge.className = "text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 font-medium";
+      }
+
+      // Progress bar
+      const pct = state.isEspConnected ? Math.min(100, Math.round((state.current / state.threshold) * 100)) : 0;
+      currentProgressBar.style.width = pct + "%";
+      loadPercentText.innerText = `${pct}% of ${state.threshold.toFixed(1)}A`;
+      if (pct > 90) {
+        currentProgressBar.className = "bg-red-500 h-full rounded-full transition-all duration-300";
+      } else if (pct > 70) {
+        currentProgressBar.className = "bg-amber-500 h-full rounded-full transition-all duration-300";
+      } else {
+        currentProgressBar.className = "bg-emerald-500 h-full rounded-full transition-all duration-300";
+      }
+
+      renderAnalyticsTable();
+      renderAppliances();
+    }
+
+    // Heartbeat Watchdog
+    setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        if (Date.now() - state.lastPacketTime > 4000) {
+          state.isEspConnected = false;
+          updateConnectionBadge();
+          render();
+        }
+      } else if (state.isEspConnected) {
+        state.isEspConnected = false;
+        updateConnectionBadge();
+        render();
+      }
+    }, 2500);
+
+    // Boot
+    initWebSocket();
+    updateConnectionBadge();
+    switchPage("dashboard");
+    render();
+  </script>
+</body>
+</html>
